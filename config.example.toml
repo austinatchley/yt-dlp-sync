@@ -16,6 +16,10 @@ output_dir = "~/path/to/output"
 # tracks. Accepts a browser name or "browser:profile" (e.g. "chrome", "firefox").
 # cookies_from_browser = "chrome"
 
+# Optional: output format, "flac" (default) or "wav" (48 kHz/16-bit, for
+# samplers like the SP-404MKII). Can also be set per playlist below.
+# audio_format = "flac"
+
 # Optional: number of attempts for network operations (metadata fetches,
 # downloads, notifications). Default 3.
 # retries = 3
@@ -30,12 +34,13 @@ output_dir = "~/path/to/output"
 # playlist_url = "https://music.youtube.com/playlist?list=YOURPLAYLISTID"
 
 # Playlists to sync. Each entry creates a subdirectory named `name` under
-# output_dir, with its own archive.txt and FLAC files.
+# output_dir, with its own archive.txt and audio files.
 [[playlists]]
 name = "dj"
 url = "https://music.youtube.com/playlist?list=YOURPLAYLISTID"
 
-# Add more playlists as needed:
+# Add more playlists as needed. audio_format here overrides the top-level value:
 # [[playlists]]
-# name = "nov14"
+# name = "samples"
 # url = "https://music.youtube.com/playlist?list=YOURPLAYLISTID"
+# audio_format = "wav"

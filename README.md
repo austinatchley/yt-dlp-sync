@@ -1,6 +1,6 @@
 # yt-dlp-sync
 
-A lightweight Python wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for automatically syncing one or more YouTube or YouTube Music playlists to a local machine as FLAC audio files. Designed to run on a schedule (e.g., via cron), it downloads only new tracks on each run, embeds album art and metadata, and exits non-zero (so your scheduler can alert you) if a playlist fails to load. Intended for use on macOS and Windows Subsystem for Linux (WSL).
+A lightweight Python wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) for automatically syncing one or more YouTube or YouTube Music playlists to a local machine as FLAC (or 48 kHz/16-bit WAV) audio files. Designed to run on a schedule (e.g., via cron), it downloads only new tracks on each run, embeds album art and metadata, and exits non-zero (so your scheduler can alert you) if a playlist fails to load. Intended for use on macOS and Windows Subsystem for Linux (WSL).
 
 ---
 
@@ -9,7 +9,7 @@ A lightweight Python wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp) f
 On each run, `sync.py`:
 
 1. Calls `yt-dlp` to download only **new** tracks from each configured playlist, in order (already-downloaded tracks are skipped via a per-playlist archive file)
-2. Extracts audio, converts to **FLAC**, embeds a thumbnail as JPG album art, and writes metadata tags
+2. Extracts audio and converts it to **FLAC** (default, with JPG album art embedded) or **WAV** (48 kHz/16-bit, see [Audio format](#audio-format)), and writes metadata tags
 3. Downloads up to 4 fragments concurrently per track for speed
 4. Skips unavailable, private, or age-gated tracks without aborting the rest of the playlist
 5. Logs all activity live to a rotating log file and stdout
@@ -70,7 +70,7 @@ output_dir/
 
 ```sh
 python3 sync.py                        # sync every configured playlist
-python3 sync.py --dry-run              # print resolved playlists and exit
+python3 sync.py --dry-run              # print resolved playlists (name, format, URL) and exit
 python3 sync.py --only dj              # sync only the "dj" playlist
 python3 sync.py --only dj --only nov14 # sync several
 python3 sync.py --status               # offline: files vs archive per playlist
@@ -94,6 +94,7 @@ All configuration lives in `config.toml` (gitignored — each machine has its ow
 | `playlist_urls` | Optional alternative to `playlists`. A list of URLs; directory names are derived from the playlist titles. |
 | `playlist_url` | Optional legacy single URL. Still supported for backward compatibility. |
 | `cookies_from_browser` | Optional. Read cookies from a browser to reach age-restricted or members-only tracks (e.g. `"chrome"`, `"firefox"`, or `"browser:profile"`). |
+| `audio_format` | Optional. `"flac"` (default) or `"wav"`. Can also be set per playlist inside a `[[playlists]]` table, which overrides the top-level value. See [Audio format](#audio-format). |
 | `retries` | Optional. Number of attempts for network operations (metadata fetches and downloads) before giving up. Default `3`. |
 | `backup_dir` | Optional. Where the [migration script](#migrating-existing-downloads) stores its backup. Defaults to a sibling directory named `<output_dir>-backup`. |
 
@@ -113,6 +114,30 @@ url = "https://music.youtube.com/playlist?list=YOURPLAYLISTID"
 name = "nov14"
 url = "https://music.youtube.com/playlist?list=YOURPLAYLISTID"
 ```
+
+### Audio format
+
+`audio_format` chooses the output format:
+
+- `"flac"` (default) — lossless compression of whatever YouTube serves, with embedded album art.
+- `"wav"` — 48 kHz/16-bit PCM, ready to load straight onto a sampler's SD card (e.g. the SP-404MKII, which only imports WAV/AIFF/MP3 from SD and stores samples at 48 kHz/16-bit anyway). WAV has no cover-art support, so no thumbnail is embedded. Files are roughly 11.5 MB per minute.
+
+Set it once at the top level, or per playlist:
+
+```toml
+audio_format = "flac"
+
+[[playlists]]
+name = "samples"
+url = "https://music.youtube.com/playlist?list=YOURPLAYLISTID"
+audio_format = "wav"
+```
+
+YouTube itself never serves lossless audio (its best streams are ~160 kbps Opus or ~256 kbps AAC). Both formats preserve that stream exactly; neither adds quality.
+
+> **Changing the format of an existing playlist** does not re-download tracks already in its `archive.txt`. Only new tracks use the new format. To redo a playlist in the new format, delete its directory (or its `archive.txt` and audio files) and sync again.
+
+`--dry-run` shows the resolved format for each playlist.
 
 If `name` is omitted (or when using `playlist_urls`), the directory name is derived from the playlist title. If the title is empty or invalid, the playlist ID is used. If two playlists resolve to the same name, the playlist ID is appended to disambiguate.
 

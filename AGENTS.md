@@ -4,7 +4,7 @@ Long-term context for agents working in this repository. Keep this file up to da
 
 ## Project overview
 
-`yt-dlp-sync` is a small, dependency-free Python wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp). It syncs one or more YouTube / YouTube Music playlists to local FLAC files on a schedule (cron, launchd, or Windows Task Scheduler) and exits non-zero when a playlist cannot be loaded.
+`yt-dlp-sync` is a small, dependency-free Python wrapper around [yt-dlp](https://github.com/yt-dlp/yt-dlp). It syncs one or more YouTube / YouTube Music playlists to local FLAC or WAV files on a schedule (cron, launchd, or Windows Task Scheduler) and exits non-zero when a playlist cannot be loaded.
 
 ## Repository layout
 
@@ -21,7 +21,9 @@ Long-term context for agents working in this repository. Keep this file up to da
 ## Architecture
 
 - Each configured playlist is synced into its own subdirectory of `output_dir`.
-- Each playlist directory contains its own `archive.txt` (yt-dlp download archive) and its FLAC files.
+- Each playlist directory contains its own `archive.txt` (yt-dlp download archive) and its audio files.
+- Output format comes from `audio_format` (`flac` default, or `wav`), set top-level and/or per playlist; the per-playlist value wins. Per-format yt-dlp args live in `AUDIO_FORMATS` in `sync.py`; `build_download_cmd` assembles the command. WAV is forced to 48 kHz/16-bit (`--postprocessor-args ExtractAudio:...`) for samplers and skips thumbnail embedding (WAV can't hold cover art).
+- Changing a playlist's format does not re-download archived tracks; only new tracks use the new format.
 - The global run log stays at `output_dir/log.txt`.
 - Playlist directory names come from an explicit `name`, or from the playlist title when only a URL is configured.
 - Directory names are sanitized for filesystem safety. Collisions are disambiguated by appending the playlist ID.
@@ -49,7 +51,7 @@ playlist_url = "https://music.youtube.com/playlist?list=..."     # legacy single
 
 ```sh
 python3 sync.py              # run the sync
-python3 sync.py --dry-run    # print resolved playlists and exit
+python3 sync.py --dry-run    # print resolved playlists (name, format, URL) and exit
 python3 sync.py --only dj    # sync only the named playlist(s)
 python3 sync.py --status     # offline: files vs archive counts
 python3 sync.py --config PATH  # use an alternate config file (sync.py and migrate.py)
@@ -65,10 +67,11 @@ python3 -m py_compile sync.py migrate.py
 |---|---|
 | `ytdlp_path` | Path to the yt-dlp binary/wrapper. Supports `~`. |
 | `output_dir` | Root download directory. Each playlist gets a subdirectory. |
-| `playlists` | List of tables with `name` and `url`. |
+| `playlists` | List of tables with `name`, `url`, and optional `audio_format`. |
 | `playlist_urls` | Optional list of URLs; names derived from titles. |
 | `playlist_url` | Optional legacy single URL. |
 | `cookies_from_browser` | Optional browser name/profile for cookies. |
+| `audio_format` | Optional. `flac` (default) or `wav` (48 kHz/16-bit). Per-playlist value overrides. |
 | `retries` | Optional. Attempts for network operations (default `3`). |
 | `backup_dir` | Optional backup directory for `migrate.py`. |
 
