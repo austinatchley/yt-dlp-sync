@@ -19,6 +19,51 @@ def completed(stdout: str, returncode: int = 0):
     return result
 
 
+class AudioFormatTests(unittest.TestCase):
+    def test_default_is_flac(self):
+        config = {"playlists": [{"name": "dj", "url": "u"}]}
+        self.assertEqual(sync.playlist_audio_formats(config), {"u": "flac"})
+
+    def test_per_playlist_overrides_global(self):
+        config = {
+            "audio_format": "wav",
+            "playlists": [
+                {"name": "dj", "url": "u1", "audio_format": "flac"},
+                {"name": "samples", "url": "u2"},
+            ],
+        }
+        self.assertEqual(
+            sync.playlist_audio_formats(config), {"u1": "flac", "u2": "wav"}
+        )
+
+    def test_playlist_urls_use_global(self):
+        config = {"audio_format": "wav", "playlist_urls": ["u1"]}
+        self.assertEqual(sync.playlist_audio_formats(config), {"u1": "wav"})
+
+    def test_wav_command_is_48k_16bit_without_thumbnail(self):
+        cmd = sync.build_download_cmd("yt-dlp", "wav")
+        self.assertIn("ExtractAudio:-ar 48000 -sample_fmt s16", cmd)
+        self.assertNotIn("--embed-thumbnail", cmd)
+        self.assertEqual(cmd[cmd.index("--audio-format") + 1], "wav")
+
+    def test_flac_command_embeds_thumbnail(self):
+        cmd = sync.build_download_cmd("yt-dlp", "flac", "chrome")
+        self.assertIn("--embed-thumbnail", cmd)
+        self.assertEqual(cmd[-2:], ["--cookies-from-browser", "chrome"])
+
+    def test_validate_rejects_unknown_format(self):
+        base = {"ytdlp_path": "yt-dlp", "output_dir": "/tmp/x"}
+        with self.assertRaises(sync.ConfigError):
+            sync.validate_config({**base, "playlist_url": "u", "audio_format": "mp3"})
+        with self.assertRaises(sync.ConfigError):
+            sync.validate_config(
+                {**base, "playlists": [{"url": "u", "audio_format": "ogg"}]}
+            )
+        sync.validate_config(
+            {**base, "audio_format": "wav", "playlists": [{"url": "u"}]}
+        )
+
+
 class SanitizeDirNameTests(unittest.TestCase):
     def test_replaces_path_separators(self):
         self.assertEqual(sync.sanitize_dir_name("a/b\\c:d"), "a_b_c_d")

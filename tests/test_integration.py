@@ -54,8 +54,11 @@ def main():
 
     archive = None
     out = None
+    ext = "flac"
     for i, arg in enumerate(argv):
-        if arg == "--download-archive" and i + 1 < len(argv):
+        if arg == "--audio-format" and i + 1 < len(argv):
+            ext = argv[i + 1]
+        elif arg == "--download-archive" and i + 1 < len(argv):
             archive = argv[i + 1]
         elif arg == "-o" and i + 1 < len(argv):
             out = argv[i + 1]
@@ -72,8 +75,8 @@ def main():
     for vid in entry["ids"]:
         if vid in existing:
             continue
-        with open(os.path.join(outdir, "%s_%s.flac" % (entry["title"], vid)), "w") as fh:
-            fh.write("fake flac")
+        with open(os.path.join(outdir, "%s_%s.%s" % (entry["title"], vid, ext)), "w") as fh:
+            fh.write("fake " + ext)
         if archive:
             with open(archive, "a") as fh:
                 fh.write("youtube %s\\n" % vid)
@@ -135,21 +138,26 @@ class IntegrationTestCase(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def write_config(self, playlists=None):
+    def write_config(self, playlists=None, audio_format=None, formats=None):
         if playlists is None:
             playlists = [("alpha", "AAAA"), ("beta", "BBBB")]
+        formats = formats or {}
         lines = [
             f'ytdlp_path = "{self.ytdlp}"',
             f'output_dir = "{self.output}"',
-            "",
         ]
+        if audio_format:
+            lines.append(f'audio_format = "{audio_format}"')
+        lines.append("")
         for name, pid in playlists:
             lines += [
                 "[[playlists]]",
                 f'name = "{name}"',
                 f'url = "https://music.youtube.com/playlist?list={pid}"',
-                "",
             ]
+            if name in formats:
+                lines.append(f'audio_format = "{formats[name]}"')
+            lines.append("")
         self.config.write_text("\n".join(lines))
 
     def run_cli(self, script, *args, env=None):
@@ -222,6 +230,29 @@ class SyncIntegrationTests(IntegrationTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"alpha\s+3\s+3")
         self.assertRegex(result.stdout, r"beta\s+2\s+2")
+
+    def test_wav_per_playlist_override(self):
+        self.write_config(formats={"beta": "wav"})
+        result = self.run_cli(SYNC)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list((self.output / "alpha").glob("*.flac"))), 3)
+        self.assertEqual(
+            sorted(p.name for p in (self.output / "beta").glob("*.wav")),
+            ["beta_b1.wav", "beta_b2.wav"],
+        )
+
+    def test_wav_global_default(self):
+        self.write_config(audio_format="wav", formats={"alpha": "flac"})
+        result = self.run_cli(SYNC, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("alpha\tflac\t", result.stdout)
+        self.assertIn("beta\twav\t", result.stdout)
+
+    def test_invalid_audio_format_rejected(self):
+        self.write_config(audio_format="mp3")
+        result = self.run_cli(SYNC)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("audio_format", result.stderr)
 
     def test_unreachable_playlist_fails(self):
         self.write_config(playlists=[("ghost", "ZZZZ")])

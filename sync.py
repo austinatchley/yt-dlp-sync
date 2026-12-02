@@ -41,8 +41,23 @@ KNOWN_CONFIG_KEYS = {
     "cookies_from_browser",
     "retries",
     "backup_dir",
+    "audio_format",
 }
-KNOWN_PLAYLIST_KEYS = {"name", "url"}
+KNOWN_PLAYLIST_KEYS = {"name", "url", "audio_format"}
+
+AUDIO_FORMAT_DEFAULT = "flac"
+# Extra yt-dlp arguments per output format. WAV is normalized to 48 kHz/16-bit,
+# the format samplers such as the SP-404MKII store internally, and skips
+# thumbnail embedding because WAV has no cover-art support.
+AUDIO_FORMATS: dict[str, list[str]] = {
+    "flac": [
+        "--embed-thumbnail",
+        "--convert-thumbnails", "jpg",
+    ],
+    "wav": [
+        "--postprocessor-args", "ExtractAudio:-ar 48000 -sample_fmt s16",
+    ],
+}
 
 AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".opus", ".ogg", ".wav", ".webm", ".aac"}
 
@@ -93,6 +108,11 @@ def validate_config(config: dict[str, Any]) -> None:
                     errors.append(f"'playlists[{index}].url' must be a non-empty string")
                 if "name" in entry and not isinstance(entry["name"], str):
                     errors.append(f"'playlists[{index}].name' must be a string")
+                if "audio_format" in entry and entry["audio_format"] not in AUDIO_FORMATS:
+                    errors.append(
+                        f"'playlists[{index}].audio_format' must be one of "
+                        f"{', '.join(sorted(AUDIO_FORMATS))}"
+                    )
     elif playlist_urls is not None:
         if not isinstance(playlist_urls, list) or not playlist_urls:
             errors.append("'playlist_urls' must be a non-empty list of URLs")
@@ -111,6 +131,12 @@ def validate_config(config: dict[str, Any]) -> None:
     cookies = config.get("cookies_from_browser")
     if cookies is not None and not isinstance(cookies, str):
         errors.append("'cookies_from_browser' must be a string")
+
+    audio_format = config.get("audio_format", AUDIO_FORMAT_DEFAULT)
+    if audio_format not in AUDIO_FORMATS:
+        errors.append(
+            f"'audio_format' must be one of {', '.join(sorted(AUDIO_FORMATS))}"
+        )
 
     retries = config.get("retries", RETRY_ATTEMPTS_DEFAULT)
     if isinstance(retries, bool) or not isinstance(retries, int) or retries < 1:
@@ -248,6 +274,49 @@ def get_playlists(config: dict[str, Any]) -> list[dict[str, str | None]]:
     return [{"name": None, "url": config["playlist_url"]}]
 
 
+def playlist_audio_formats(config: dict[str, Any]) -> dict[str, str]:
+    """Map each playlist URL to its output format.
+
+    A playlist's own ``audio_format`` wins over the top-level one, which
+    defaults to FLAC.
+    """
+    default = config.get("audio_format", AUDIO_FORMAT_DEFAULT)
+    formats: dict[str, str] = {}
+    for playlist in config.get("playlists") or []:
+        formats[playlist["url"]] = playlist.get("audio_format", default)
+    for url in config.get("playlist_urls") or []:
+        formats.setdefault(url, default)
+    if config.get("playlist_url"):
+        formats.setdefault(config["playlist_url"], default)
+    return formats
+
+
+def build_download_cmd(
+    ytdlp: str, audio_format: str, cookies: str | None = None
+) -> list[str]:
+    """Return the yt-dlp download command (without archive, output, or URL)."""
+    cmd: list[str] = [
+        ytdlp,
+        "--extract-audio",
+        "--audio-format", audio_format,
+        *AUDIO_FORMATS[audio_format],
+        "--add-metadata",
+        "--yes-playlist",
+        # skip unavailable/private/age-gated tracks instead of aborting the playlist
+        "--ignore-errors",
+        "-N", "4",
+        "--quiet",
+        "--no-warnings",
+        "--no-write-thumbnail",
+        # only prints for newly downloaded files (after move to final location)
+        "--print", "after_move:Downloaded: %(title)s - %(artist,uploader)s",
+    ]
+    # Optional: pass browser cookies to reach age-restricted/members-only tracks.
+    if cookies:
+        cmd.extend(["--cookies-from-browser", cookies])
+    return cmd
+
+
 def sanitize_dir_name(name: str) -> str:
     """Make a playlist title safe for use as a directory name."""
     name = re.sub(r'[\\/:*?"<>|]', "_", name)
@@ -369,7 +438,7 @@ def playlist_stats(playlist_dir: Path) -> tuple[int, int]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync YouTube playlists to FLAC.")
+    parser = argparse.ArgumentParser(description="Sync YouTube playlists to FLAC or WAV.")
     parser.add_argument(
         "--config",
         type=Path,
@@ -434,8 +503,9 @@ def main() -> int:
         return 0
 
     if args.dry_run:
+        formats = playlist_audio_formats(config)
         for name, url in playlists:
-            print(f"{name}\t{url}")
+            print(f"{name}\t{formats.get(url, AUDIO_FORMAT_DEFAULT)}\t{url}")
         return 0
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -450,29 +520,8 @@ def main() -> int:
 
     logging.info("=== sync started ===")
 
-    base_cmd: list[str] = [
-        ytdlp,
-        "--extract-audio",
-        "--audio-format", "flac",
-        "--embed-thumbnail",
-        "--convert-thumbnails", "jpg",
-        "--add-metadata",
-        "--yes-playlist",
-        # skip unavailable/private/age-gated tracks instead of aborting the playlist
-        "--ignore-errors",
-        "-N", "4",
-        "--quiet",
-        "--no-warnings",
-        "--no-write-thumbnail",
-        # only prints for newly downloaded files (after move to final location)
-        "--print", "after_move:Downloaded: %(title)s - %(artist,uploader)s",
-    ]
-
-    # Optional: pass browser cookies to reach age-restricted/members-only tracks.
-    # Example: cookies_from_browser = "chrome"
+    formats = playlist_audio_formats(config)
     cookies = config.get("cookies_from_browser")
-    if cookies:
-        base_cmd.extend(["--cookies-from-browser", str(cookies)])
 
     failed: list[str] = []
     for name, url in playlists:
@@ -492,7 +541,9 @@ def main() -> int:
 
         logging.info(f'Playlist "{name}" has {track_count} track(s)')
 
-        cmd = base_cmd + [
+        audio_format = formats.get(url, AUDIO_FORMAT_DEFAULT)
+        logging.info(f'Playlist "{name}" format: {audio_format}')
+        cmd = build_download_cmd(ytdlp, audio_format, cookies) + [
             "--download-archive", str(archive_path),
             "-o", str(playlist_dir / "%(title)s - %(artist,uploader)s.%(ext)s"),
             url,
